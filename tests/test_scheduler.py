@@ -25,9 +25,11 @@ class FakeWriter:
     def __init__(self, error=None):
         self.error = error
         self.calls = 0
+        self.papers = []
 
-    def write(self, history):
+    def write(self, history, paper=None):
         self.calls += 1
+        self.papers.append(paper)
         if self.error:
             raise self.error
         return DRAFT
@@ -172,12 +174,20 @@ async def test_publish_requires_login(settings, store):
 # --- media ---------------------------------------------------------------
 
 
-def media_world(requests, pexels_status=200, image_upload_status=201):
+def media_world(requests, pexels_status=200, image_upload_status=201, feed_status=200):
     """Stands in for Pexels, its CDN and LinkedIn; records every request."""
 
     def handler(request: httpx.Request) -> httpx.Response:
         requests.append(request)
         host, path, action = request.url.host, request.url.path, request.url.params.get("action")
+        if host == "huggingface.co":
+            if feed_status != 200:
+                return httpx.Response(feed_status, text="feed down")
+            feed = [
+                {"paper": {"id": "2612.00001", "title": "Quiet Paper", "summary": "An abstract.", "upvotes": 2, "authors": []}},
+                {"paper": {"id": "2612.00002", "title": "Loud Paper", "summary": "An abstract.", "upvotes": 90, "authors": [{"name": "A. Bello"}]}},
+            ]
+            return httpx.Response(200, json=feed)
         if host == "api.pexels.com" and path == "/v1/search":
             photos = [
                 {
@@ -295,3 +305,48 @@ async def test_no_media_requests_without_a_pexels_key(settings, store):
         entry = await Poster(settings, store, http, FakeWriter()).publish()
     assert [r.url.path for r in requests] == ["/rest/posts"]
     assert entry["media"] is None and entry["media_problem"] is None
+
+
+# --- papers --------------------------------------------------------------
+
+
+async def test_first_post_of_the_day_is_about_the_top_paper(settings, store):
+    log_in(store)
+    writer = FakeWriter()
+    async with httpx.AsyncClient(transport=media_world([])) as http:
+        poster = Poster(replace(settings, paper_every_days=1), store, http, writer)
+        first = await poster.publish()
+        second = await poster.publish()
+
+    assert writer.papers[0].title == "Loud Paper" and writer.papers[1] is None
+    assert first["paper"] == {
+        "id": "2612.00002",
+        "title": "Loud Paper",
+        "url": "https://arxiv.org/abs/2612.00002",
+    }
+    assert second["paper"] is None and second["paper_problem"] is None
+
+
+async def test_a_paper_is_not_written_about_twice(settings, store):
+    log_in(store)
+    writer = FakeWriter()
+    async with httpx.AsyncClient(transport=media_world([])) as http:
+        poster = Poster(replace(settings, paper_every_days=1), store, http, writer)
+        await poster.publish()
+        # Pretend the first paper post went out yesterday, so another is due.
+        yesterday = (datetime.now(LAGOS) - scheduler.timedelta(days=1)).isoformat(timespec="seconds")
+        store.update(lambda state: state["history"][0].update(posted_at=yesterday))
+        await poster.publish()
+    assert [p.title for p in writer.papers] == ["Loud Paper", "Quiet Paper"]
+
+
+async def test_feed_failure_falls_back_to_a_general_post(settings, store):
+    log_in(store)
+    writer = FakeWriter()
+    requests = []
+    async with httpx.AsyncClient(transport=media_world(requests, feed_status=503)) as http:
+        entry = await Poster(replace(settings, paper_every_days=1), store, http, writer).publish()
+
+    assert writer.papers == [None]
+    assert entry["paper"] is None and "503" in entry["paper_problem"]
+    assert len(post_bodies(requests)) == 1

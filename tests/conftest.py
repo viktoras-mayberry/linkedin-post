@@ -17,6 +17,8 @@ def settings(tmp_path):
             "TIMEZONE": "Africa/Lagos",
             "AWS_REGION": "us-east-1",
             "AWS_BEARER_TOKEN_BEDROCK": "test-bedrock-key",
+            # Paper posts are switched on by the tests that cover them.
+            "PAPER_EVERY_DAYS": "0",
             "DATA_DIR": str(tmp_path / "data"),
             "PROFILE_PATH": str(profile),
         }

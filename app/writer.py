@@ -9,7 +9,10 @@ from anthropic import AnthropicBedrockMantle
 from pydantic import BaseModel, Field
 
 from app.config import Settings
+from app.papers import Paper
 
+PAPER_TOPIC = "Research paper"
+MAX_AUTHORS_LISTED = 8
 MIN_POST_CHARS = 200
 # LinkedIn's own limit is higher; this leaves room for the escaping added on publish.
 MAX_POST_CHARS = 2800
@@ -56,9 +59,10 @@ Because nobody reviews the post, accuracy matters more than polish:
 projects, clients, results, conversations or personal experiences that are not written \
 there. If the profile is thin, write as a practitioner explaining how something works or \
 what they think, without anecdotes.
-- Do not cite statistics, studies, benchmark numbers, quotes or news. They cannot be \
-checked here, and a wrong number under the author's name costs them credibility. Explain \
-ideas, trade-offs and practical advice instead.
+- Unless the request gives you a paper to write about, do not cite statistics, studies, \
+benchmark numbers, quotes or news. They cannot be checked here, and a wrong number under \
+the author's name costs them credibility. Explain ideas, trade-offs and practical advice \
+instead.
 - Technical claims should be ones a senior engineer would accept as correct. Where \
 something depends on context, say so.
 
@@ -88,6 +92,31 @@ Write the next post.
 
 Topic area: {topic}
 Angle: {angle}
+{recent}"""
+
+PAPER_PROMPT = """\
+Write the next post about this research paper. It is a recent preprint that the machine \
+learning community is paying attention to this week.
+
+<paper>
+Title: {title}
+Authors: {authors}
+Abstract: {abstract}
+</paper>
+
+The abstract is everything known about the paper here; the full text has not been read. So:
+- Say in plain language what the authors report, and attribute it to them ("the authors \
+report", "the paper claims"). Quote a number only if it appears in the abstract, exactly as \
+written there.
+- Do not add details about methods, data, results or limitations that the abstract does \
+not state.
+- It is a preprint, not peer-reviewed work. Say once that it is a new preprint, and do not \
+present its claims as settled.
+- Then give the author's own view as a practitioner: why it matters, where it could be \
+useful, or what question it leaves open. Opinion is welcome; invented facts are not.
+- Name the paper by its title and credit the authors by name (the first author "and \
+colleagues" when there are more than three).
+- Put this line on its own, just before the hashtags: Paper: {url}
 {recent}"""
 
 RECENT_INTRO = """
@@ -144,19 +173,33 @@ class PostWriter:
         angles = _unused(ANGLES, [h["angle"] for h in history], keep_free=3)
         return self._rng.choice(topics), self._rng.choice(angles)
 
-    def build_prompts(self, topic: str, angle: str, history: list[dict]) -> tuple[str, str]:
+    def build_prompts(
+        self, topic: str, angle: str, history: list[dict], paper: Paper | None = None
+    ) -> tuple[str, str]:
         profile = self.settings.profile_path.read_text(encoding="utf-8").strip()
         system = SYSTEM_PROMPT.format(profile=profile)
         openings = [h["text"].splitlines()[0] for h in history[-RECENT_OPENINGS:] if h["text"]]
         recent = ""
         if openings:
             recent = RECENT_INTRO.format(openings="\n".join(f"- {line}" for line in openings))
-        return system, USER_PROMPT.format(topic=topic, angle=angle, recent=recent)
+        if paper is None:
+            return system, USER_PROMPT.format(topic=topic, angle=angle, recent=recent)
 
-    def write(self, history: list[dict]) -> Draft:
-        """Blocking call; run it in a thread from async code."""
-        topic, angle = self.pick_brief(history)
-        system, user = self.build_prompts(topic, angle, history)
+        authors = ", ".join(paper.authors[:MAX_AUTHORS_LISTED]) or "not listed"
+        if len(paper.authors) > MAX_AUTHORS_LISTED:
+            authors += f", and {len(paper.authors) - MAX_AUTHORS_LISTED} more"
+        user = PAPER_PROMPT.format(
+            title=paper.title, authors=authors, abstract=paper.abstract, url=paper.url, recent=recent
+        )
+        return system, user
+
+    def write(self, history: list[dict], paper: Paper | None = None) -> Draft:
+        """Blocking call; run it in a thread from async code.
+
+        With `paper`, the post is about that paper; otherwise about a rotating topic.
+        """
+        topic, angle = (PAPER_TOPIC, paper.title) if paper else self.pick_brief(history)
+        system, user = self.build_prompts(topic, angle, history, paper)
         response = self._bedrock().messages.parse(
             model=self.settings.bedrock_model_id,
             max_tokens=16000,
@@ -169,6 +212,9 @@ class PostWriter:
             raise WriterError(f"The model stopped early ({response.stop_reason}); no post written")
 
         text = clean_post_text(response.parsed_output.post)
+        if paper and paper.url not in text:
+            # The link is the reader's way to check the post against the paper.
+            text = f"{text}\n\nPaper: {paper.url}"
         if not MIN_POST_CHARS <= len(text) <= MAX_POST_CHARS:
             raise WriterError(
                 f"The draft is {len(text)} characters; expected {MIN_POST_CHARS}-{MAX_POST_CHARS}"

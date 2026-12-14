@@ -12,7 +12,7 @@ from datetime import datetime, time, timedelta
 
 import httpx
 
-from app import linkedin, media
+from app import linkedin, media, papers
 from app.config import Settings
 from app.store import Store
 from app.writer import Draft, PostWriter
@@ -66,8 +66,25 @@ class Poster:
             raise NotLoggedIn("LinkedIn login is missing or expired; log in again from the status page")
         return token
 
-    async def draft(self) -> Draft:
-        return await asyncio.to_thread(self.writer.write, self.store.read()["history"])
+    async def next_paper(self) -> tuple[papers.Paper | None, str | None]:
+        """The paper for the next post, if a paper post is due: (paper, problem).
+
+        A failure here is not a failed post; the post is then about a general topic.
+        """
+        history = self.store.read()["history"]
+        today = datetime.now(self.settings.timezone).date()
+        if not papers.paper_due(history, today, self.settings.paper_every_days):
+            return None, None
+        try:
+            used = {entry["paper"]["id"] for entry in history if entry.get("paper")}
+            paper = await papers.pick(self.http, used)
+        except Exception as error:
+            logger.warning("No paper for this post (%r); writing a general post", error)
+            return None, str(error) or repr(error)
+        return paper, None if paper else "The paper feed had nothing new"
+
+    async def draft(self, paper: papers.Paper | None = None) -> Draft:
+        return await asyncio.to_thread(self.writer.write, self.store.read()["history"], paper)
 
     async def find_media(self, draft: Draft) -> media.Asset | None:
         """A Pexels photo or video for the draft, taking turns between the enabled kinds."""
@@ -116,7 +133,8 @@ class Poster:
         """Write a post, publish it, and record it. Returns the history entry."""
         async with self._lock:
             token = self._token()
-            draft = await self.draft()
+            paper, paper_problem = await self.next_paper()
+            draft = await self.draft(paper)
             asset, post_media, media_problem = await self._upload_media(token, draft)
             text = f"{draft.text}\n\n{asset.credit}" if asset else draft.text
             if slot_key:
@@ -134,6 +152,10 @@ class Poster:
                 if asset
                 else None,
                 "media_problem": media_problem,
+                "paper": {"id": paper.arxiv_id, "title": paper.title, "url": paper.url}
+                if paper
+                else None,
+                "paper_problem": paper_problem,
                 "post_urn": post_urn,
             }
             self.store.update(lambda state: state["history"].append(entry))

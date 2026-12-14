@@ -102,12 +102,19 @@ def create_app(
         else:
             media_line = "<p class='warn'>Media is off: posts are text only (set PEXELS_API_KEY).</p>"
 
+        if settings.paper_every_days:
+            every = "day" if settings.paper_every_days == 1 else f"{settings.paper_every_days} days"
+            media_line += f"<p>One post every {every} is about a trending research paper.</p>"
+
         def media_note(entry: dict) -> str:
+            note = " [paper]" if entry.get("paper") else ""
+            if entry.get("paper_problem"):
+                note += f" <span class='warn'>[no paper: {escape(entry['paper_problem'][:120])}]</span>"
             if entry.get("media"):
-                return f" [{escape(entry['media']['kind'])}]"
-            if entry.get("media_problem"):
-                return f" <span class='warn'>[text only: {escape(entry['media_problem'][:120])}]</span>"
-            return ""
+                note += f" [{escape(entry['media']['kind'])}]"
+            elif entry.get("media_problem"):
+                note += f" <span class='warn'>[text only: {escape(entry['media_problem'][:120])}]</span>"
+            return note
 
         problems = "".join(
             f"<li>{escape(slot_key)}: {escape(slot['status'])} - {escape(slot.get('error') or '')}</li>"
@@ -181,22 +188,25 @@ def create_app(
     async def preview(key: str = Query("")):
         require_key(key)
         poster = app.state.poster
-        draft = await poster.draft()
+        paper, paper_problem = await poster.next_paper()
+        draft = await poster.draft(paper)
         media_html = ""
+        if paper_problem:
+            media_html = f"<p class='warn'>No paper this time: {escape(paper_problem)}</p>"
         if settings.media_enabled:
             try:
                 asset = await poster.find_media(draft)
             except Exception as exc:
-                media_html = f"<p class='warn'>Media search failed: {escape(str(exc))}</p>"
+                media_html += f"<p class='warn'>Media search failed: {escape(str(exc))}</p>"
             else:
                 if asset:
-                    media_html = (
+                    media_html += (
                         f"<p>{escape(asset.kind)} for &quot;{escape(draft.media_query)}&quot;: "
                         f"<a href='{escape(asset.page_url, quote=True)}'>{escape(asset.credit)}</a></p>"
                         f"<img src='{escape(asset.preview_url, quote=True)}' alt='' style='max-width:100%'>"
                     )
                 else:
-                    media_html = f"<p class='warn'>Pexels had nothing for &quot;{escape(draft.media_query)}&quot;.</p>"
+                    media_html += f"<p class='warn'>Pexels had nothing for &quot;{escape(draft.media_query)}&quot;.</p>"
         return _page(
             "Preview (not published)",
             f"<p>{escape(draft.topic)}<br>{escape(draft.angle)}</p><pre>{escape(draft.text)}</pre>"

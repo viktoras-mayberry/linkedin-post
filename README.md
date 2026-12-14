@@ -11,6 +11,10 @@ photo or short video from Pexels attached. Nothing is reviewed before it goes ou
 - `app/writer.py` picks a topic and an angle that have not been used recently and asks
   Claude for the post. `profile.md` is the only source of facts about you that the model
   is given, so add your headline, roles, projects and the voice you want to it.
+- `app/papers.py` picks the most upvoted paper from Hugging Face's Daily Papers feed that
+  has not been posted about yet. The first post of the day is about that paper, every
+  `PAPER_EVERY_DAYS` days. The writer is given the title, authors and abstract only, and
+  the post links to the paper on arXiv. If the feed is down, that post is a general one.
 - `app/media.py` searches Pexels with a phrase the writer supplies, taking turns between
   a photo and a short video and never reusing one. The post ends with the credit line
   Pexels asks for ("Photo by ... on Pexels"). If no media can be found or uploaded, the

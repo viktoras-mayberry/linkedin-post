@@ -3,7 +3,16 @@ from types import SimpleNamespace
 
 import pytest
 
-from app.writer import ANGLES, TOPICS, ModelOutput, PostWriter, WriterError, clean_post_text
+from app.papers import Paper
+from app.writer import (
+    ANGLES,
+    PAPER_TOPIC,
+    TOPICS,
+    ModelOutput,
+    PostWriter,
+    WriterError,
+    clean_post_text,
+)
 
 POST_TEXT = "Most models fail in production for boring reasons.\n\n" + "Detail. " * 40 + "\n\n#MLOps #AI"
 
@@ -42,6 +51,34 @@ def test_write_lists_recent_openings(settings):
     bedrock = FakeBedrock()
     PostWriter(settings, client=bedrock, rng=random.Random(1)).write(history)
     assert "- An old opening line" in bedrock.calls[0]["messages"][0]["content"]
+
+
+PAPER = Paper(
+    arxiv_id="2612.16318",
+    title="Big {Model}",
+    authors=tuple(f"Author {n}" for n in range(1, 11)),
+    abstract="We introduce a model with 560B parameters.",
+    upvotes=122,
+)
+
+
+def test_write_about_a_paper_sends_the_abstract_and_keeps_the_link(settings):
+    text = POST_TEXT.replace("\n\n#MLOps", "\n\nPaper: https://arxiv.org/abs/2612.16318\n\n#MLOps")
+    bedrock = FakeBedrock(text=text)
+    draft = PostWriter(settings, client=bedrock).write([], PAPER)
+
+    prompt = bedrock.calls[0]["messages"][0]["content"]
+    assert "Title: Big {Model}" in prompt
+    assert "We introduce a model with 560B parameters." in prompt
+    assert "Author 8, and 2 more" in prompt and "Author 9" not in prompt
+    assert "Paper: https://arxiv.org/abs/2612.16318" in prompt
+    assert draft.topic == PAPER_TOPIC and draft.angle == "Big {Model}"
+    assert draft.text == text
+
+
+def test_write_about_a_paper_adds_the_link_if_the_model_left_it_out(settings):
+    draft = PostWriter(settings, client=FakeBedrock()).write([], PAPER)
+    assert draft.text == POST_TEXT + "\n\nPaper: https://arxiv.org/abs/2612.16318"
 
 
 def test_pick_brief_avoids_recent_topics_and_angles(settings):

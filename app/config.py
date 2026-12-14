@@ -34,6 +34,7 @@ class Settings:
     bedrock_model_id: str
     pexels_api_key: str
     media_kinds: tuple[str, ...]
+    paper_every_days: int
     data_dir: Path
     profile_path: Path
 
@@ -103,6 +104,13 @@ def load_settings(env: Mapping[str, str] | None = None) -> Settings:
             f"TIMEZONE {env['TIMEZONE']!r} is not an IANA timezone name such as Africa/Lagos"
         ) from None
 
+    try:
+        paper_every_days = int(env.get("PAPER_EVERY_DAYS", "1"))
+    except ValueError:
+        paper_every_days = -1
+    if paper_every_days < 0:
+        raise ConfigError("PAPER_EVERY_DAYS must be a whole number of days, or 0 for no paper posts")
+
     visibility = env.get("POST_VISIBILITY", "PUBLIC").strip().upper()
     if visibility not in VISIBILITIES:
         raise ConfigError("POST_VISIBILITY must be one of: " + ", ".join(VISIBILITIES))
@@ -121,6 +129,7 @@ def load_settings(env: Mapping[str, str] | None = None) -> Settings:
         bedrock_model_id=env.get("BEDROCK_MODEL_ID", "anthropic.claude-opus-5-5").strip(),
         pexels_api_key=env.get("PEXELS_API_KEY", "").strip(),
         media_kinds=parse_media_kinds(env.get("MEDIA_KINDS", "image,video")),
+        paper_every_days=paper_every_days,
         data_dir=Path(env.get("DATA_DIR", "data")),
         profile_path=Path(env.get("PROFILE_PATH", "profile.md")),
     )

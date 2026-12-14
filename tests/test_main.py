@@ -10,7 +10,7 @@ KEY = "test-admin-key-0123456789"
 
 
 class FakeWriter:
-    def write(self, history):
+    def write(self, history, paper=None):
         return Draft(
             topic="Computer vision",
             angle="A common mistake",

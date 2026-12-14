@@ -12,6 +12,22 @@ def test_parse_media_kinds():
         parse_media_kinds("image,gif")
 
 
+@pytest.mark.parametrize("raw", ["-1", "daily", "1.5"])
+def test_paper_every_days_must_be_a_whole_number(settings, raw):
+    env = {
+        "LINKEDIN_CLIENT_ID": "a",
+        "LINKEDIN_CLIENT_SECRET": "b",
+        "PUBLIC_BASE_URL": "http://localhost:8000",
+        "ADMIN_KEY": "test-admin-key-0123456789",
+        "TIMEZONE": "Africa/Lagos",
+        "AWS_REGION": "us-east-1",
+        "AWS_BEARER_TOKEN_BEDROCK": "k",
+    }
+    assert load_settings(env).paper_every_days == 1
+    with pytest.raises(ConfigError):
+        load_settings({**env, "PAPER_EVERY_DAYS": raw})
+
+
 def test_media_is_off_without_a_pexels_key(settings):
     assert settings.media_kinds == ("image", "video")
     assert settings.media_enabled is False
