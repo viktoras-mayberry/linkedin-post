@@ -1,7 +1,6 @@
 # LinkedIn autoposter
 
-A small always-on service that writes a LinkedIn post with Claude (Opus 5.5 on Amazon
-Bedrock) and publishes it to your personal profile at set times each day, with a stock
+A small always-on service that writes a LinkedIn post and publishes it to your personal profile at set times each day, with a stock
 photo or short video from Pexels attached. Nothing is reviewed before it goes out.
 
 ## How it works
