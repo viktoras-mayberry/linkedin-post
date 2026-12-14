@@ -1,0 +1,6 @@
+fastapi==0.168.0
+uvicorn[standard]==0.56.0
+httpx==0.29.0
+anthropic[bedrock]==2.20.0
+python-dotenv==1.2.4
+tzdata==2026.6
